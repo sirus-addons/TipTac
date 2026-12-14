@@ -734,7 +734,7 @@ local function SetupAuras()
 	-- Get Buffs
 	if (cfg.showBuffs) then
 		local index = 1;
-		while (true) do
+		while (u.token) do
 			local _, _, iconTexture, count, debuffType, duration, endTime, casterUnit, _, _, spellID = UnitAura(u.token,index,"HELPFUL");
 			if (not iconTexture) or (pos / maxAuras > cfg.auraMaxRows) then
 				break;
@@ -782,7 +782,7 @@ local function SetupAuras()
 		local buffCount = (pos - 1);
 		local lineOffset = floor(buffCount / maxAuras);
 		local buffsOnFirstLine = (maxAuras - buffCount % maxAuras);
-		while (true) do
+		while (u.token) do
 			local _, _, iconTexture, count, debuffType, duration, endTime, casterUnit, _, _, spellID = UnitAura(u.token,index,"HARMFUL");
 			if (not iconTexture) or (pos / maxAuras > cfg.auraMaxRows) then
 				break;
