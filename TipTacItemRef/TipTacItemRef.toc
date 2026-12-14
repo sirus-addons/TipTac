@@ -2,5 +2,5 @@
 ## Version: 10.02.27
 ## Title: TipTacItemRef
 ## Author: Aezay (Earthen Ring EU)
-## Notes: |@Version: 6@|Improved ItemRefTooltip
+## Notes: |@Version: 7@|Improved ItemRefTooltip
 core.lua
