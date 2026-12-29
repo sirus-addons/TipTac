@@ -1,5 +1,18 @@
 TipTacDropDowns = {};
 local cfg = TipTac_Config;
+local russian = GetLocale() == "ruRU";
+local labels = russian and {
+	["Name only"] = "Только имя", ["Use player titles"] = "Имя со званием", ["Copy from original tip"] = "Как в исходной подсказке",
+	["Do not show realm"] = "Скрыть", ["Show realm"] = "Показывать", ["Show (*) instead"] = "Пометка (*)",
+	["Do not show target"] = "Скрыть", ["First line"] = "В первой строке", ["Second line"] = "Во второй строке", ["Last line"] = "В конце",
+	["|cffffa0a0None"] = "|cffffa0a0Нет", Outline = "Контур", ["Thick Outline"] = "Толстый контур",
+	["Normal Anchor (Edit Mode)"] = "Режим редактирования", ["Normal Anchor"] = "Обычная",
+	["Mouse Anchor"] = "К курсору", ["Parent Anchor"] = "К элементу",
+	Top = "Сверху", ["Top Left"] = "Сверху слева", ["Top Right"] = "Сверху справа", Bottom = "Снизу",
+	["Bottom Left"] = "Снизу слева", ["Bottom Right"] = "Снизу справа", Left = "Слева", Right = "Справа", Center = "По центру",
+	Percentage = "Проценты", Values = "Числа", ["Auto Values"] = "Краткие числа", Deficit = "Нехватка",
+	["Elemental (57/14/00)"] = "Ветка и очки", Elemental = "Только ветка", ["57/14/00"] = "Только очки",
+};
 
 -- Shared Media
 local LSM = LibStub and LibStub("LibSharedMedia-3.0",1);
@@ -53,7 +66,7 @@ function TipTacDropDowns.Default_Init(dropDown,list)
 	local tbl;
 	for text, option in next, dropDown.option.list do
 		tbl = list[#list + 1]
-		tbl.text = text; tbl.value = option;
+		tbl.text = labels and labels[text] or text; tbl.value = option;
 	end
 end;
 
@@ -63,10 +76,10 @@ end;
 
 local LibSharedMediaSubstitute = not LSM and {
 	["font"] = {
-		["Friz Quadrata TT"] = "Fonts\\FRIZQT__.TTF",
+		["Friz Quadrata TT"] = GetLocale() == "ruRU" and "Fonts\\FRIZQT___CYR.TTF" or "Fonts\\FRIZQT__.TTF",
 		["Arial Narrow"] = "Fonts\\ARIALN.TTF",
-		["Skurri"] = "Fonts\\SKURRI.TTF",
-		["Morpheus"] = "Fonts\\MORPHEUS.TTF",
+		["Skurri"] = GetLocale() == "ruRU" and "Fonts\\SKURRI_CYR.TTF" or "Fonts\\SKURRI.TTF",
+		["Morpheus"] = GetLocale() == "ruRU" and "Fonts\\MORPHEUS_CYR.TTF" or "Fonts\\MORPHEUS.TTF",
 	},
 	["background"] = {
 		["Blizzard Tooltip"] = "Interface\\Tooltips\\UI-Tooltip-Background",
@@ -178,7 +191,7 @@ local layout_presets = {
 		colorNameByClass = false,
 		classColoredBorder = false,
 
-		barFontFace = "Fonts\\FRIZQT__.TTF",
+		barFontFace = GetLocale() == "ruRU" and "Fonts\\FRIZQT___CYR.TTF" or "Fonts\\FRIZQT__.TTF",
 		barFontSize = 12,
 		barFontFlags = "OUTLINE",
 		barHeight = 6,
@@ -283,10 +296,15 @@ local layout_presets = {
 
 local function LoadLayout_SelectValue(dropDown,entry,index)
 	for name, value in next, layout_presets[entry.value] do
-		cfg[name] = value;
+		if (russian and name == "targetYouText") then
+			value = value:gsub("YOU","ВЫ");
+		elseif (russian and name:match("^classification_")) then
+			value = value:gsub("Rare Elite","Редкий элитный"):gsub("Boss","Босс"):gsub("Rare","Редкий"):gsub("Elite","Элитный"):gsub("Level","Уровень");
+		end
+		cfg[name] = type(value) == "table" and CopyTable(value) or value;
 	end
 	TipTac:ApplySettings();
-	dropDown.label:SetText("|cff80ff80Layout Loaded");
+	dropDown.label:SetText(russian and "|cff80ff80Шаблон применён" or "|cff80ff80Layout Loaded");
 end
 
 local function DeleteLayout_SelectValue(dropDown,entry,index)
@@ -301,7 +319,7 @@ function TipTacDropDowns.LoadLayout_Init(dropDown,list)
 		tbl = list[#list + 1];
 		tbl.text = name; tbl.value = name;
 	end
-	dropDown.label:SetText("|cff00ff00Pick Layout...");
+	dropDown.label:SetText(russian and "|cff00ff00Выберите шаблон" or "|cff00ff00Pick Layout...");
 end
 
 function TipTacDropDowns.DeleteLayout_Init(dropDown,list)

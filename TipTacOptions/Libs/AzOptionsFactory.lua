@@ -19,8 +19,9 @@ local ReturnZeroMeta = { __index = function() return 0; end };
 
 -- Converts string colors to RGBA
 function AzOptionsFactory:HexStringToRGBA(string)
-	local a, r, g, b = string:match("^|c(..)(..)(..)(..)");
-	return format("%d","0x"..r) / 255, format("%d","0x"..g) / 255, format("%d","0x"..b) / 255, format("%d","0x"..a) / 255;
+	local a, r, g, b = string:match("^|c(%x%x)(%x%x)(%x%x)(%x%x)");
+	if (not a) then return 1,1,1,1; end
+	return tonumber(r,16) / 255, tonumber(g,16) / 255, tonumber(b,16) / 255, tonumber(a,16) / 255;
 end
 
 -- Generate Unique Object Name
@@ -70,14 +71,20 @@ end
 
 -- EditBox Enter Pressed
 local function SliderEdit_OnEnterPressed(self)
-	self:GetParent().slider:SetValue(self:GetNumber());
+	local slider = self:GetParent().slider;
+	local value = tonumber((self:GetText():gsub(",",".")));
+	if (value) then slider:SetValue(value); end
+	self:SetText(slider:GetValue());
+	self:ClearFocus();
 end
 
 -- Slider Value Changed
 local function Slider_OnValueChanged(self)
 	local parent = self:GetParent();
-	parent.edit:SetNumber(self:GetValue());
-	parent.factory:ChangeSettingFunc(parent.option.var,self:GetValue());
+	if (not parent.option) then return end
+	local value = tonumber(format("%.4f",self:GetValue()));
+	parent.edit:SetText(value);
+	parent.factory:ChangeSettingFunc(parent.option.var,value);
 end
 
 -- OnMouseWheel
@@ -141,7 +148,7 @@ local function CheckButton_OnLeave(self)
 end
 
 local function CheckButton_OnClick(self)
-	self.factory:ChangeSettingFunc(self.option.var,self:GetChecked() == 1);
+	self.factory:ChangeSettingFunc(self.option.var,not not self:GetChecked());
 end
 
 -- New CheckButton
@@ -159,7 +166,7 @@ function AzOptionsFactory.makers:Check()
 	f:SetDisabledCheckedTexture("Interface\\Buttons\\UI-CheckBox-Check-Disabled");
 	f:SetCheckedTexture("Interface\\Buttons\\UI-CheckBox-Check");
 
-	f.text = f:CreateFontString("ARTWORK",nil,"GameFontNormalSmall");
+	f.text = f:CreateFontString(nil,"ARTWORK","GameFontNormalSmall");
 	f.text:SetPoint("LEFT",f,"RIGHT",0,1);
 
 	f.factory = self;
@@ -171,55 +178,29 @@ end
 --------------------------------------------------------------------------------------------------------
 
 local CPF = ColorPickerFrame;
-local prevColors = {};
-local newColors;
-
--- Color Picker Function
-local function ColorButton_ColorPickerFunc(prevVal)
-	local r, g, b, a;
-	if (prevVal) then
-		r, g, b, a  = unpack(prevVal);
-	else
-		r, g, b = CPF:GetColorRGB();
-		a = (1 - OpacitySliderFrame:GetValue());
+local function ColorButton_OnClick(self)
+	local option = self.option;
+	local r, g, b, a = unpack(self.color);
+	local function Apply(red,green,blue,alpha)
+		if (self.option == option) then
+			self.texture:SetVertexColor(red,green,blue,alpha);
+			self.color[1], self.color[2], self.color[3], self.color[4] = red,green,blue,alpha;
+		end
+		if (option.subType == 2) then
+			self.factory:ChangeSettingFunc(option.var,format("|c%02x%02x%02x%02x",alpha * 255 + 0.5,red * 255 + 0.5,green * 255 + 0.5,blue * 255 + 0.5));
+		else
+			self.factory:ChangeSettingFunc(option.var,{red,green,blue,alpha});
+		end
 	end
-	local frame = CPF.frame;
-	-- Update frame if its still showing this option
-	if (frame.option == CPF.option) then
-		frame.texture:SetVertexColor(r,g,b,a);
-		frame.color[1], frame.color[2], frame.color[3], frame.color[4] = r, g, b, a;
+	local function Update()
+		local red, green, blue = CPF:GetColorRGB();
+		Apply(red,green,blue,1 - OpacitySliderFrame:GetValue());
 	end
-	-- Update color setting
-	if (frame.option.subType == 2) then
-		frame.factory:ChangeSettingFunc(CPF.option.var,format("|c%.2x%.2x%.2x%.2x",a * 255,r * 255,g * 255,b * 255));
-	else
-		newColors[1], newColors[2], newColors[3], newColors[4] = r, g, b, a;
-		frame.factory:ChangeSettingFunc(CPF.option.var,newColors);
-	end
-end
-
--- OnClick
-local function ColorButton_OnClick(self,button)
-	local r, g, b, a = self.color[1], self.color[2], self.color[3], self.color[4];
-	prevColors[1], prevColors[2], prevColors[3], prevColors[4] = r, g, b, a;
-	if (self.option.subType ~= 2) then
-		newColors = {};
-	end
-	local opacity = (1 - (a or 1));
-	
-	CPF.frame = self;
-	CPF.option = self.option;
-
-	CPF.func = ColorButton_ColorPickerFunc;
-	CPF.cancelFunc = ColorButton_ColorPickerFunc;
-	CPF.opacityFunc = ColorButton_ColorPickerFunc;
-	CPF.hasOpacity = true;
-	CPF.opacity = (opacity);
-	CPF.previousValues = prevColors;
-
-	OpacitySliderFrame:SetValue(opacity);
-	CPF:SetColorRGB(r,g,b);
-	CPF:Show();
+	CPF:SetupColorPickerAndShow({
+		r = r, g = g, b = b, opacity = 1 - (a or 1), hasOpacity = true,
+		swatchFunc = Update, opacityFunc = Update,
+		cancelFunc = function() Apply(r,g,b,a or 1); end,
+	});
 end
 
 -- OnEnter

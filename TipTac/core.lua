@@ -59,7 +59,7 @@ local TT_DefaultConfig = {
 	gradientColor = { 0.8, 0.8, 0.8, 0.2 },
 
 	modifyFonts = false,
-	fontFace = "Fonts\\FRIZQT__.TTF",
+	fontFace = STANDARD_TEXT_FONT,
 	fontSize = 12,
 	fontFlags = "",
 
@@ -121,6 +121,9 @@ local TT_DefaultConfig = {
 	hideAllTipsInCombat = false,
 	showHiddenTipsOnShift = false,
 
+	showItemLevelAndId = false,
+	showSpellIdAndRank = true,
+	modifyAchievementTips = true,
 	showTalents = true,
 	talentFormat = 1,
 	talentCacheSize = 25,
@@ -170,6 +173,10 @@ if (GetLocale() == "ruRU") then
 	TT_StatusDC, TT_StatusAFK, TT_StatusDND = " <Не в сети>", " <Отсутствует>", " <Не беспокоить>";
 	TT_Reaction[1] = "Занят";
 	TT_DefaultConfig.targetYouText = "<<ВЫ>>";
+	TT_DefaultConfig.classification_worldboss = "%s|r (Босс) ";
+	TT_DefaultConfig.classification_rare = "%s|r (Редкий) ";
+	TT_DefaultConfig.classification_rareelite = "+%s|r (Редкий) ";
+	TT_NotSpecified = "Не указано";
 end
 
 -- Colors
@@ -203,14 +210,14 @@ local TT_MirrorAnchorsSmart = {
 
 -- Data Variables
 local isColorBlind;
-local pLevel;
+local pLevel = UnitLevel("player") or 1;
 local u = {};
 local lineOne = {};
 local lineInfo = {};
 local targetedList = {};
 local auras = {};
 local bars = {};
-local defaultAnchoredTips = {};
+local defaultAnchoredTips = setmetatable({},{__mode = "k"});
 local tipIcon;
 
 --------------------------------------------------------------------------------------------------------
@@ -249,23 +256,40 @@ end
 
 -- Login -- Set Level
 function tt:PLAYER_LOGIN(event)
-	pLevel = UnitLevel("player");
+	pLevel = UnitLevel("player") or pLevel;
+	self:UnregisterEvent(event);
 	self[event] = nil;
 end
 
 -- Level Up -- Update Level
 function tt:PLAYER_LEVEL_UP(event,newLevel)
-	pLevel = newLevel;
+	pLevel = tonumber(newLevel) or UnitLevel("player") or pLevel;
 end
 
 -- Variables Loaded
 function tt:VARIABLES_LOADED(event)
 	isColorBlind = (GetCVar("colorblindMode") == "1");
 	-- Init Config
-	if (not TipTac_Config) then
+	if (type(TipTac_Config) ~= "table") then
 		TipTac_Config = {};
 	end
+	for key, default in pairs(TT_DefaultConfig) do
+		local value = TipTac_Config[key];
+		if (type(default) == "boolean" and type(value) == "number") then
+			TipTac_Config[key] = value ~= 0;
+		elseif (type(default) == "number" and value ~= nil) then
+			TipTac_Config[key] = tonumber(value);
+		elseif (type(default) == "table" and type(value) == "table") then
+			for i = 1, 3 do
+				if (type(value[i]) ~= "number") then TipTac_Config[key] = nil; break end
+			end
+		elseif (value ~= nil and type(default) ~= type(value)) then
+			TipTac_Config[key] = nil;
+		end
+	end
 	cfg = setmetatable(TipTac_Config,{ __index = TT_DefaultConfig });
+	if (cfg.gttScale <= 0) then cfg.gttScale = nil; end
+	if (cfg.auraSize <= 0) then cfg.auraSize = nil; end
 	-- Default the bar texture if it no longer exists
 	bars[1]:SetStatusBarTexture(cfg.barTexture);
 	if (not bars[1]:GetStatusBarTexture()) then
@@ -275,7 +299,9 @@ function tt:VARIABLES_LOADED(event)
 	self:HookTips();
 	self:ApplySettings();
 	-- Position
-	if (cfg.left and cfg.top) then
+	if (GameTooltipDefaultContainer) then
+		self:Hide();
+	elseif (cfg.left and cfg.top) then
 		self:ClearAllPoints();
 		self:SetPoint("TOPLEFT",UIParent,"BOTTOMLEFT",cfg.left,cfg.top);
 	else
@@ -290,7 +316,7 @@ end
 
 -- Console Var Change
 function tt:CVAR_UPDATE(event,var,value)
-	if (var == "USE_COLORBLIND_MODE") then
+	if (var == "USE_COLORBLIND_MODE" or var == "colorblindMode") then
 		isColorBlind = (value == "1");
 	end
 end
@@ -323,17 +349,20 @@ SlashCmdList[modName] = function(cmd)
 				TipTacOptions:Show();
 			end
 		else
-			AzMsg("Could not open TicTac Options: |1"..tostring(reason).."|r. Please make sure the addon is enabled from the character selection screen.");
+			AzMsg((GetLocale() == "ruRU" and "Не удалось открыть настройки TipTac. Проверьте, включён ли модуль TipTacOptions. " or "Could not open TipTac. Check that TipTacOptions is enabled. ")..tostring(reason));
 		end
 	-- Show Anchor
 	elseif (param1 == "anchor") then
-		tt:Show();
+		if (GameTooltipDefaultContainer) then
+			AzMsg(GetLocale() == "ruRU" and "Положение подсказки настраивается в режиме редактирования интерфейса." or "Adjust the tooltip position in Edit Mode.");
+		else
+			tt:Show();
+		end
 	-- Invalid or No Command
 	else
 		UpdateAddOnMemoryUsage();
 		AzMsg(format("----- |2%s|r |1%s|r ----- |1%.2f |2kb|r -----",modName,GetAddOnMetadata(modName,"Version"),GetAddOnMemoryUsage(modName)));
-		AzMsg("The following |2parameters|r are valid for this addon:");
-		AzMsg(" |2anchor|r = Shows the anchor where the tooltip appears");
+		AzMsg(GetLocale() == "ruRU" and " |2/tip|r — настройки, |2/tip anchor|r — положение подсказки" or " |2/tip|r for options, |2/tip anchor|r for tooltip position");
 	end
 end
 --------------------------------------------------------------------------------------------------------
@@ -357,7 +386,7 @@ local function GetUnitReactionIndex(unit)
 			return 6;
 		end
 	-- Tapped
-	elseif (UnitIsTapped(unit) and not UnitIsTappedByPlayer(unit)) then
+	elseif (UnitIsTapped(unit) and not UnitIsTappedByPlayer(unit) and not UnitIsTappedByAllThreatList(unit)) then
 		return 1;
 	-- Others
 	else
@@ -405,6 +434,37 @@ local function AddTarget(lineList,target)
 end
 
 -- Gather Unit Details
+local function GetTipLine(index)
+	while (gtt:NumLines() < index) do
+		local count = gtt:NumLines();
+		gtt:AddLine(" ");
+		if (gtt:NumLines() == count) then return end
+	end
+	return gtt:GetLine(index);
+end
+
+local function AddPlayerDetails(unit)
+	local _, zodiac = C_Unit.GetZodiacByDebuff(unit);
+	if (zodiac and zodiac ~= "") then
+		lineInfo[#lineInfo + 1] = "\n|cffffffff"..zodiac.."|r";
+	end
+	if (UnitIsEnemy("player",unit) or UnitCanAttack(unit,"player") or gtt.showUnitAdditionalInfo == false) then return end
+	local itemLevel = C_Inspect.GetAvgItemLevel(unit);
+	if (itemLevel) then
+		local label = TOOLTIP_UNIT_ITEM_LEVEL_LABEL:match("^%((.-)%)") or ITEM_LEVEL_ABBR or "ilvl";
+		itemLevel = math.floor(itemLevel + 0.5);
+		local color = GetItemLevelColor(itemLevel);
+		lineInfo[#lineInfo + 1] = "\n|cffffffff"..label..": "..color:WrapTextInColorCode(itemLevel).."|r";
+		if (C_MythicPlus.IsMythicPlusActive()) then
+			local rating = C_Inspect.GetMythicRating(unit);
+			local ratingColor = C_ChallengeMode.GetDungeonScoreRarityColor(rating or 0);
+			lineInfo[#lineInfo + 1] = "\n|cffffffff"..TOOLTIP_UNIT_MYTHIC_RATING_LABEL..": "..ratingColor:WrapTextInColorCode(rating or 0).."|r";
+		end
+	elseif (u.waitingForLevel) then
+		lineInfo[#lineInfo + 1] = "\n|cffffffff"..TOOLTIP_UNIT_ITEM_LEVEL_LABEL:gsub("[%(%)]", "").."|r";
+	end
+end
+
 local function ModifyUnitTooltip()
 	wipe(lineOne);
 	wipe(lineInfo);
@@ -413,30 +473,28 @@ local function ModifyUnitTooltip()
 	local name, realm = UnitName(unit);
 	local hasGuildTitle;
 	-- Level + Classification
-	local level = UnitLevel(unit);
-	local tttData = (TipTacTalents and TipTacTalents.current);
-	if (tttData) and (level == -1) and (u.isPlayer) and (tttData.name == name) and (tttData[3]) then -- Using TipTacTalents, determine level of ?? players by adding talent points together
-		level = (tttData[1] + tttData[2] + tttData[3] + 9);
-	end
-	local classification = UnitClassification(unit);
+	local pet = UnitIsWildBattlePet(unit) or UnitIsBattlePetCompanion(unit);
+	local level = (pet and UnitBattlePetLevel(unit)) or UnitLevel(unit) or -1;
+	local classification = UnitClassification(unit) or "normal";
+	local lineIndex = 2 + (isColorBlind and UnitIsVisible(unit) and 1 or 0);
 	lineInfo[#lineInfo + 1] = (UnitCanAttack(unit,"player") or UnitCanAttack("player",unit)) and GetDifficultyLevelColor(level ~= -1 and level or 500) or cfg.colLevel;
-	lineInfo[#lineInfo + 1] = (cfg["classification_"..classification] or "%d "):format(level == -1 and "??" or level);
+	lineInfo[#lineInfo + 1] = (cfg["classification_"..classification] or "%s "):gsub("%%[sd]",level == -1 and "??" or tostring(level));
 	-- Players
 	if (u.isPlayer) then
 		-- race
 		lineInfo[#lineInfo + 1] = " ";
 		lineInfo[#lineInfo + 1] = cfg.colRace;
-		lineInfo[#lineInfo + 1] = UnitRace(unit);
+		lineInfo[#lineInfo + 1] = UnitRace(unit) or UNKNOWN;
 		-- class
 		local class, classEng = UnitClass(unit);
 		lineInfo[#lineInfo + 1] = " ";
 		lineInfo[#lineInfo + 1] = (TT_ClassColors[classEng] or COL_WHITE);
-		lineInfo[#lineInfo + 1] = class;
+		lineInfo[#lineInfo + 1] = class or UNKNOWN;
 		lineInfo[#lineInfo + 1] = " "
 		u.classEng = classEng;
 		-- name
 		lineOne[#lineOne + 1] = (cfg.colorNameByClass and (TT_ClassColors[classEng] or COL_WHITE) or reaction);
-		lineOne[#lineOne + 1] = (cfg.nameType == "original" and u.originalName) or (cfg.nameType == "title" and UnitPVPName(unit)) or name;
+		lineOne[#lineOne + 1] = (cfg.nameType == "original" and u.originalName) or (cfg.nameType == "title" and UnitPVPName(unit)) or name or UNKNOWN;
 		if (realm) and (realm ~= "") and (cfg.showRealm ~= "none") then
 			if (cfg.showRealm == "show") then
 				lineOne[#lineOne + 1] = " - ";
@@ -458,28 +516,33 @@ local function ModifyUnitTooltip()
 		if (guild) then
 			local pGuild = GetGuildInfo("player");
 			local guildColor = (guild ~= pGuild and reaction or cfg.colSameGuild);
-			GameTooltipTextLeft2:SetFormattedText(cfg.showGuildRank and guildRank and "%s<%s> %s%s" or "%s<%s>",guildColor,guild,COL_LIGHTGRAY,guildRank);
+			local title = GetTipLine(lineIndex);
+			if (title) then
+				title:SetText(guildColor.."<"..guild..">"..(cfg.showGuildRank and guildRank and " "..COL_LIGHTGRAY..guildRank or ""));
+			end
 			hasGuildTitle = true;
 		end
 	-- NPCs
 	else
 		-- name
 		lineOne[#lineOne + 1] = reaction;
-		lineOne[#lineOne + 1] = name;
+		lineOne[#lineOne + 1] = name or UNKNOWN;
 		-- guild/title
 		if (u.title) then
 			-- Az: this doesn't work with mini diablo, which has the format: 1) Mini Diablo 2) Lord of Terror 3) Player's Pet 4) Level 1 Non-combat Pet
-			(isColorBlind and GameTooltipTextLeft3 or GameTooltipTextLeft2):SetFormattedText("%s<%s>",reaction,u.title);
+			local title = GetTipLine(lineIndex);
+			if (title) then title:SetFormattedText("%s<%s>",reaction,u.title); end
 			hasGuildTitle = true;
 		end
 		-- class
-		local class = UnitCreatureFamily(unit) or UnitCreatureType(unit);
+		local petType = pet and UnitBattlePetType(unit);
+		local class = (petType and _G["BATTLE_PET_NAME_"..petType]) or UnitCreatureFamily(unit) or UnitCreatureType(unit);
 		if (not class or class == TT_NotSpecified) then
 			class = UNKNOWN;
 		end
 		lineInfo[#lineInfo + 1] = " ";
 		lineInfo[#lineInfo + 1] = cfg.colRace;
-		lineInfo[#lineInfo + 1] = class;
+		lineInfo[#lineInfo + 1] = class or UNKNOWN;
 	end
 	-- Target
 	if (cfg.showTarget ~= "none") then
@@ -500,63 +563,40 @@ local function ModifyUnitTooltip()
 		end
 	end
 
-	if u.isPlayer then
-		do
-			local zodiacID, zodiacName, zodiacDescription, zodiacIcon, zodiacAtlas = C_Unit.GetZodiacByDebuff(unit)
-			if zodiacName then
-				lineInfo[#lineInfo + 1] = "\n|cffFFFFFF"..zodiacName.."|r";
-			end
-		end
+	if (u.isPlayer) then AddPlayerDetails(unit); end
 
-		if not UnitIsEnemy("player", unit) then
-			local tooltipLine = TOOLTIP_UNIT_ITEM_LEVEL_LABEL:gsub("[%(%)]", "")
-			local avgItemLevel = C_Inspect.GetAvgItemLevel(unit)
-			if avgItemLevel then
-				local color = GetItemLevelColor(avgItemLevel)
-				tooltipLine = string.gsub(tooltipLine, TOOLTIP_UNIT_ITEM_LEVEL_LABEL, strconcat("%1: ", color:WrapTextInColorCode(avgItemLevel)))
-			else
-			--	C_Inspect.RequestAvgItemLevel(unit) -- request and update are handled in original tooltip code
-			end
-
-			lineInfo[#lineInfo + 1] = "\n|cffFFFFFF"..tooltipLine.."|r";
-		end
-	end
-
-	-- Reaction Text
 	if (cfg.reactText) then
 		lineInfo[#lineInfo + 1] = "\n";
 		lineInfo[#lineInfo + 1] = cfg["colReactText"..u.reactionIndex];
 		lineInfo[#lineInfo + 1] = TT_Reaction[u.reactionIndex];
 	end
 	-- Line One + Guild
-	GameTooltipTextLeft1:SetFormattedText(("%s"):rep(#lineOne),unpack(lineOne));
-	-- Info Line
-	local lineIndex = 2 + (isColorBlind and UnitIsVisible(unit) and 1 or 0) + (hasGuildTitle and 1 or 0);
-	local gttLine = _G["GameTooltipTextLeft"..lineIndex];
-	gttLine:SetFormattedText(("%s"):rep(#lineInfo),unpack(lineInfo));
-	gttLine:SetTextColor(1,1,1);
+	GameTooltipTextLeft1:SetText(table.concat(lineOne));
+	local gttLine = GetTipLine(lineIndex + (hasGuildTitle and 1 or 0));
+	if (gttLine) then
+		gttLine:SetText(table.concat(lineInfo));
+		gttLine:SetTextColor(1,1,1);
+	end
 end
 
 -- Add "Targeted By" line
 local function AddTargetedBy()
-	local numParty, numRaid = GetNumPartyMembers(), GetNumRaidMembers();
-	if (numParty > 0 or numRaid > 0) then
-		for i = 1, (numRaid > 0 and numRaid or numParty) do
-			local unit = (numRaid > 0 and "raid"..i or "party"..i);
-			if (UnitIsUnit(unit.."target",u.token)) and (not UnitIsUnit(unit,"player")) then
-				local _, class = UnitClass(unit);
-				targetedList[#targetedList + 1] = TT_ClassColors[class];
-				targetedList[#targetedList + 1] = UnitName(unit);
-				targetedList[#targetedList + 1] = "|r, ";
+	local raid = IsInRaid();
+	local count = raid and GetNumGroupMembers() or GetNumSubgroupMembers();
+	local prefix = raid and "raid" or "party";
+	wipe(targetedList);
+	for i = 1, count do
+		local unit = prefix..i;
+		if (UnitIsUnit(unit.."target",u.token) and not UnitIsUnit(unit,"player")) then
+			local _, class = UnitClass(unit);
+			local name = UnitName(unit);
+			if (name) then
+				targetedList[#targetedList+1] = (TT_ClassColors[class] or COL_LIGHTGRAY)..name.."|r";
 			end
 		end
-		if (#targetedList > 0) then
-			targetedList[#targetedList] = nil;
-			gtt:AddLine(" ",nil,nil,nil,1);
-			local line = _G["GameTooltipTextLeft"..gtt:NumLines()];
-			line:SetFormattedText(TT_TargetedBy,(#targetedList + 1) / 3,table.concat(targetedList));
-			wipe(targetedList);
-		end
+	end
+	if (#targetedList > 0) then
+		gtt:AddLine(TT_TargetedBy:format(#targetedList,table.concat(targetedList,", ")),1,0.82,0,1);
 	end
 end
 
@@ -583,11 +623,12 @@ end
 
 -- Configures the Health and Power Bars
 local function SetupHealthAndPowerBar()
-	u.powerType = UnitPowerType(u.token);
+	local powerType, powerToken, r, g, b = UnitPowerType(u.token);
+	u.powerType = powerType or 0;
 	-- Visibility
 	if (cfg.healthBar) and not (gtt.default and GameTooltipDefaultContainer and not GameTooltipDefaultContainer:ShouldShowHealthBar()) then
 		bars[1]:Show();
-		if (u.isPlayer) and (cfg.healthBarClassColor) then
+		if (u.isPlayer and cfg.healthBarClassColor and CLASS_COLORS[u.classEng]) then
 			local color = CLASS_COLORS[u.classEng];
 			bars[1]:SetStatusBarColor(color.r,color.g,color.b);
 		else
@@ -596,12 +637,19 @@ local function SetupHealthAndPowerBar()
 	else
 		bars[1]:Hide();
 	end
-	if (UnitPowerMax(u.token) ~= 0) and (cfg.manaBar and u.powerType == 0 or cfg.powerBar and u.powerType ~= 0) then
+	u.hasPower = (UnitPowerMax(u.token) or 0) > 0;
+	if (u.hasPower) and (cfg.manaBar and u.powerType == 0 or cfg.powerBar and u.powerType ~= 0) then
 		if (u.powerType == 0) then
 			bars[2]:SetStatusBarColor(unpack(cfg.manaBarColor));
 		else
-			u.powerColor = PowerBarColor[u.powerType or 5];
-			bars[2]:SetStatusBarColor(u.powerColor.r,u.powerColor.g,u.powerColor.b);
+			local color = PowerBarColor[powerToken] or PowerBarColor[u.powerType];
+			if (color and color.r) then
+				bars[2]:SetStatusBarColor(color.r,color.g,color.b);
+			elseif (r and g and b) then
+				bars[2]:SetStatusBarColor(r,g,b);
+			else
+				bars[2]:SetStatusBarColor(unpack(cfg.manaBarColor));
+			end
 		end
 		bars[2]:Show();
 	else
@@ -667,14 +715,14 @@ end
 local function UpdateHealthAndPowerBar()
 	-- Health
 	if (bars[1]:IsShown()) then
-		local val, max = UnitHealth(u.token), UnitHealthMax(u.token);
+		local val, max = UnitHealth(u.token) or 0, UnitHealthMax(u.token) or 0;
 		bars[1]:SetMinMaxValues(0,max);
 		bars[1]:SetValue(val);
 		FormatBarValues(bars[1].text,val,max,cfg.healthBarText);
 	end
 	-- Power
 	if (bars[2]:IsShown()) then
-		local val, max = UnitPower(u.token), UnitPowerMax(u.token);
+		local val, max = UnitPower(u.token) or 0, UnitPowerMax(u.token) or 0;
 		bars[2]:SetMinMaxValues(0,max);
 		bars[2]:SetValue(val);
 		local barText = (u.powerType == 0 and cfg.manaBarText or cfg.powerBarText);
@@ -720,113 +768,58 @@ local TT_ServiceAuraLists = {
 local function IsServiceAura(spellID)
 	for _, name in ipairs(TT_ServiceAuraLists) do
 		local list = _G[name];
-		if (list) and (list[spellID]) then
+		if (spellID and ((type(list) == "table" and list[spellID]) or list == spellID)) then
 			return true;
 		end
 	end
 end
 
--- The outer variable "pos" is the actual index of the shown auras we are actually going to use, in case certain auras are filtered. The "index" variable is for querying the auras.
-local function SetupAuras()
-	-- Init
-	local pos = 1;
-	local maxAuras = floor(gtt:GetWidth() / (cfg.auraSize + 1));
-	-- Get Buffs
-	if (cfg.showBuffs) then
-		local index = 1;
-		while (u.token) do
-			local _, _, iconTexture, count, debuffType, duration, endTime, casterUnit, _, _, spellID = UnitAura(u.token,index,"HELPFUL");
-			if (not iconTexture) or (pos / maxAuras > cfg.auraMaxRows) then
-				break;
+local function AddAuras(filter, pos, columns)
+	local debuff = filter == "HARMFUL";
+	local size = cfg.auraSize + 1;
+	local side = debuff and "RIGHT" or "LEFT";
+	local point = (cfg.aurasAtBottom and "TOP" or "BOTTOM")..side;
+	local anchor = (cfg.aurasAtBottom and "BOTTOM" or "TOP")..side;
+	local column = 0;
+	local index = 1;
+	while (u.token and pos <= columns * cfg.auraMaxRows and index <= 40) do
+		local _, _, icon, count, kind, duration, expires, source, _, _, spellID = UnitAura(u.token,index,filter);
+		if (not u.token or not icon) then break end
+		if (not IsServiceAura(spellID)) and (not cfg.selfAurasOnly or source == "player" or source == "pet" or source == "vehicle") then
+			local aura = auras[pos] or CreateAura();
+			local row = floor((pos - 1) / columns);
+			if ((pos - 1) % columns == 0) then column = 0; end
+			aura:ClearAllPoints();
+			aura:SetPoint(point,gtt,anchor,column * (debuff and -size or size),row * (cfg.aurasAtBottom and -size or size));
+			if (cfg.showAuraCooldown and duration and duration > 0 and expires and expires > 0) then
+				aura.cooldown:SetCooldown(expires - duration,duration);
+				aura.cooldown:Show();
+			else
+				aura.cooldown:Hide();
 			end
-			if (not IsServiceAura(spellID)) and (not cfg.selfAurasOnly or casterUnit == "player" or casterUnit == "pet" or casterUnit == "vehicle") then
-				local aura = auras[pos] or CreateAura();
-				-- Anchor It
-				aura:ClearAllPoints();
-				if (pos == 1) then
-					if (cfg.aurasAtBottom) then
-						aura:SetPoint("TOPLEFT",gtt,"BOTTOMLEFT");
-					else
-						aura:SetPoint("BOTTOMLEFT",gtt,"TOPLEFT");
-					end
-				elseif (maxAuras == 1) or (pos % maxAuras == 1) then
-					if (cfg.aurasAtBottom) then
-						aura:SetPoint("TOP",auras[pos - maxAuras],"BOTTOM",0,1);
-					else
-						aura:SetPoint("BOTTOM",auras[pos - maxAuras],"TOP",0,1);
-					end
-				else
-					aura:SetPoint("LEFT",auras[pos - 1],"RIGHT",1,0);
-				end
-				-- Cooldown
-				if (cfg.showAuraCooldown) and (duration and duration > 0 and endTime and endTime > 0) then
-					aura.cooldown:SetCooldown(endTime - duration,duration);
-				else
-					aura.cooldown:Hide();
-				end
-				-- Set Texture + Count
-				aura.icon:SetTexture(iconTexture);
-				aura.count:SetText(count and count > 1 and count or "");
-				-- Border
-				aura.border:Hide();
-				-- Show + Next, Break if exceed max desired rows of auras
-				aura:Show();
-				pos = (pos + 1);
-			end
-			index = (index + 1);
-		end
-	end
-	-- Get Debuffs
-	if (cfg.showDebuffs) and (pos / maxAuras <= cfg.auraMaxRows) then
-		local index = 1;
-		local buffCount = (pos - 1);
-		local lineOffset = floor(buffCount / maxAuras);
-		local buffsOnFirstLine = (maxAuras - buffCount % maxAuras);
-		while (u.token) do
-			local _, _, iconTexture, count, debuffType, duration, endTime, casterUnit, _, _, spellID = UnitAura(u.token,index,"HARMFUL");
-			if (not iconTexture) or (pos / maxAuras > cfg.auraMaxRows) then
-				break;
-			end
-			if (not IsServiceAura(spellID)) and (not cfg.selfAurasOnly or casterUnit == "player" or casterUnit == "pet" or casterUnit == "vehicle") then
-				local aura = auras[pos] or CreateAura();
-				-- Anchor It
-				aura:ClearAllPoints();
-				if (pos == buffCount + 1) then
-					if (cfg.aurasAtBottom) then
-						aura:SetPoint("TOPRIGHT",gtt,"BOTTOMRIGHT",-1,(cfg.auraSize + 1) * lineOffset * -1);
-					else
-						aura:SetPoint("BOTTOMRIGHT",gtt,"TOPRIGHT",-1,(cfg.auraSize + 1) * lineOffset);
-					end
-				elseif ((pos - 1) % maxAuras == 0) then
-					if (cfg.aurasAtBottom) then
-						aura:SetPoint("TOPRIGHT",gtt,"BOTTOMRIGHT",0,(cfg.auraSize + 1) * floor(pos / maxAuras) * -1);
-					else
-						aura:SetPoint("BOTTOMRIGHT",gtt,"TOPRIGHT",0,(cfg.auraSize + 1) * floor(pos / maxAuras));
-					end
-				else
-					aura:SetPoint("RIGHT",auras[pos - 1],"LEFT",-1,0);
-				end
-				-- Cooldown
-				if (cfg.showAuraCooldown) and (duration and duration > 0 and endTime and endTime > 0) then
-					aura.cooldown:SetCooldown(endTime - duration,duration);
-				else
-					aura.cooldown:Hide();
-				end
-				-- Set Texture + Count
-				aura.icon:SetTexture(iconTexture);
-				aura.count:SetText(count and count > 1 and count or "");
-				-- Border
-				local color = DebuffTypeColor[debuffType] or DebuffTypeColor["none"];
+			aura.icon:SetTexture(icon);
+			aura.count:SetText(count and count > 1 and count or "");
+			if (debuff) then
+				local color = DebuffTypeColor[kind] or DebuffTypeColor.none;
 				aura.border:SetVertexColor(color.r,color.g,color.b);
 				aura.border:Show();
-				-- Show + Next, Break if exceed max desired rows of aura
-				aura:Show();
-				pos = (pos + 1);
+			else
+				aura.border:Hide();
 			end
-			index = (index + 1);
+			aura:Show();
+			pos = pos + 1;
+			column = column + 1;
 		end
+		index = index + 1;
 	end
-	-- Hide the Unused
+	return pos;
+end
+
+local function SetupAuras()
+	local pos = 1;
+	local columns = math.max(1,floor(gtt:GetWidth() / (cfg.auraSize + 1)));
+	if (cfg.showBuffs) then pos = AddAuras("HELPFUL",pos,columns); end
+	if (cfg.showDebuffs) then pos = AddAuras("HARMFUL",pos,columns); end
 	for i = pos, #auras do
 		auras[i]:Hide();
 	end
@@ -847,41 +840,52 @@ end
 
 -- GTT Control Variables
 local gtt_lastUpdate = 0;
-local gtt_newHeight;
+local gtt_newHeight, gtt_barOffset;
 local gtt_anchorType;
 local gtt_anchorPoint;
 local gtt_pvpLine;
 
 -- Get The Anchor Position Depending on the Tip Content and Parent Frame -- Do not depend on "u.token" here, as it might not have been cleared yet!
 -- Checking "mouseover" here isn't ideal due to actionbars, it will sometimes return true because of selfcast.
+local function GetFocusUnit(focus)
+	if (focus and not (focus.IsForbidden and focus:IsForbidden())) then
+		local unit = focus.unit or (focus.GetAttribute and focus:GetAttribute("unit"));
+		if (type(unit) == "string" and UnitExists(unit)) then return unit end
+	end
+end
+
 local function GetAnchorPosition()
 	local mouseFocus = GetMouseFocus();
-	local isUnit = UnitExists("mouseover") or (mouseFocus and mouseFocus:GetAttribute("unit"));
+	local isUnit = UnitExists("mouseover") or GetFocusUnit(mouseFocus);
 	local var = "anchor"..(mouseFocus == WorldFrame and "World" or "Frame")..(isUnit and "Unit" or "Tip");
 	return cfg[var.."Type"], cfg[var.."Point"];
 end
 
 -- HOOK: GTT:Show -- If there are any bar offsets, resize the tip
 hooksecurefunc(gtt,"Show",function(self)
-	if (bars.offset) then
-		gtt_newHeight = (self:GetHeight() + bars.offset);
-		self:SetHeight(gtt_newHeight);
+	if (not bars.offset and not gtt_barOffset) then return end
+	local height = self:GetHeight();
+	local base = height;
+	if (gtt_newHeight and abs(height - gtt_newHeight) <= 0.1) then
+		base = height - gtt_barOffset;
 	end
+	local desired = base + (bars.offset or 0);
+	gtt_newHeight, gtt_barOffset = bars.offset and desired, bars.offset;
+	if (abs(height - desired) > 0.1) then self:SetHeight(desired); end
 end);
 
 -- HOOK: GTT:FadeOut -- This allows us to check when the tip is fading out.
-local gttFadeOut = gtt.FadeOut;
-gtt.FadeOut = function(self,...)
-	if (not u.token) or (not cfg.overrideFade) then
-		self.fadeOut = 2; -- Don't allow the OnUpdate handler to run the fadeout/update code
-		gttFadeOut(self,...);
+hooksecurefunc(gtt,"FadeOut",function(self)
+	if (not u.token or not cfg.overrideFade) then
+		self.fadeOut = 2;
 	elseif (cfg.preFadeTime == 0 and cfg.fadeTime == 0) then
 		self:Hide();
-	else
+	elseif (self.fadeOut ~= 1 and self:IsShown()) then
 		self.fadeOut = 1;
 		gtt_lastUpdate = 0;
+		self:Show();
 	end
-end
+end);
 
 -- HOOK: GTT OnShow -- This ensures that default anchored world frame tips have the proper color, their internal function seems to set them to a dark blue color
 local function GTTHook_OnShow(self,...)
@@ -898,9 +902,10 @@ end
 local function GTTHook_OnUpdate(self,elapsed)
 	-- This ensures that mouse anchored world frame tips have the proper color, their internal function seems to set them to a dark blue color
 	if (self:GetAnchorType() == "ANCHOR_CURSOR") then
-		self:SetBackdropColor(unpack(cfg.tipColor));
-		self:SetBackdropBorderColor(unpack(cfg.tipBorderColor));
-		return;
+		if (not u.token and not self:GetItem()) then
+			self:SetBackdropColor(unpack(cfg.tipColor));
+			self:SetBackdropBorderColor(unpack(cfg.tipBorderColor));
+		end
 	-- Anchor GTT to Mouse
 	elseif (gtt_anchorType == "mouse") then
 		tt:AnchorFrameToMouse(self);
@@ -911,15 +916,17 @@ local function GTTHook_OnUpdate(self,elapsed)
 	if (u.token) and (self.fadeOut ~= 2) then
 		gtt_lastUpdate = (gtt_lastUpdate + elapsed);
 		if (self.fadeOut) then
-			self:Show(); -- Overrides self:FadeOut()
-			if (gtt_lastUpdate > cfg.fadeTime + cfg.preFadeTime) then
+			if (gtt_lastUpdate >= cfg.fadeTime + cfg.preFadeTime) then
 				self.fadeOut = nil;
 				self:Hide();
+				self:SetAlpha(1);
+				return;
 			elseif (gtt_lastUpdate > cfg.preFadeTime) then
 				self:SetAlpha(1 - (gtt_lastUpdate - cfg.preFadeTime) / cfg.fadeTime);
 			end
 		-- This is only really useful for worldframe unit tips, when u.token == "mouseover", they do not call the GTT:FadeOut()
-		elseif (not UnitExists(u.token)) then
+		elseif (not UnitExists(u.token) or u.guid and (UnitGUID(u.token) ~= u.guid or
+			u.ownerUnit and UnitGUID(u.ownerUnit) ~= u.guid)) then
 			self:FadeOut();
 		elseif (cfg.updateFreq > 0) and (gtt_lastUpdate > cfg.updateFreq) then
 			gtt_lastUpdate = 0;
@@ -941,28 +948,32 @@ local function GTTHook_OnTooltipSetUnit(self,...)
 		return;
 	end
 	local _, unit = self:GetUnit();
+	local ownerUnit = GetFocusUnit(self:GetOwner());
 	-- Concated unit tokens such as "targettarget" cannot be returned as the unit by GTT:GetUnit() and it will return as "mouseover", but the "mouseover" unit is still invalid at this point for those unitframes!
 	-- To overcome this problem, we look if the mouse is over a unitframe, and if that unitframe has a unit attribute set?
 	if (not unit) then
-		local mFocus = GetMouseFocus();
-		unit = mFocus and mFocus:GetAttribute("unit");
+		unit = ownerUnit or GetFocusUnit(GetMouseFocus());
 	end
 	-- A mage's mirror images sometimes doesn't return a unit, this would fix it
 	if (not unit) and (UnitExists("mouseover")) then
 		unit = "mouseover";
 	end
 	-- Sometimes when you move your mouse quicky over units in the worldframe, we can get here without a unit
-	if (not unit) then
+	if (not unit or not UnitExists(unit)) then
 		self:Hide();
 		return;
 	end
 	-- A "mouseover" unit is better to have as we can then safely say the tip should no longer show when it becomes invalid. Harder to say with a "party2" unit.
 	-- This also helps fix the problem that "mouseover" units aren't valid for group members out of range, a bug that has been in WoW since 3.0.2 I think.
-	if (UnitIsUnit(unit,"mouseover")) then
+	if (UnitExists("mouseover") and UnitIsUnit(unit,"mouseover")) then
 		unit = "mouseover";
 	end
 	-- We're done, apply appearance
 	u.token = unit;
+	u.guid = UnitGUID(unit);
+	u.ownerUnit = ownerUnit and ownerUnit ~= unit and UnitIsUnit(ownerUnit, unit) and ownerUnit or nil;
+	gtt_lastUpdate = 0;
+	self:SetAlpha(1);
 	self.fadeOut = nil; -- Az: Sometimes this wasn't getting reset, the fact a cleanup isn't performed at this point, now that it was moved to "OnTooltipCleared" is very bad, so this is a fix
 	tt:ApplyGeneralAppearance(true);
 end
@@ -971,11 +982,16 @@ end
 local function GTTHook_OnTooltipCleared(self,...)
 	wipe(u);
 	gtt_lastUpdate = 0;
-	gtt_newHeight = nil;
+	if (gtt_newHeight and abs(self:GetHeight() - gtt_newHeight) <= 0.1) then
+		self:SetHeight(math.max(0,self:GetHeight() - gtt_barOffset));
+	end
+	gtt_newHeight, gtt_barOffset = nil, nil;
 	if (gtt_pvpLine) then
-		_G["GameTooltipTextLeft"..(gtt_pvpLine + 1)]:SetPoint("TOPLEFT",_G["GameTooltipTextLeft"..gtt_pvpLine],"BOTTOMLEFT",0,-2);
+		local nextLine = _G["GameTooltipTextLeft"..(gtt_pvpLine + 1)];
+		if (nextLine) then nextLine:SetPoint("TOPLEFT",_G["GameTooltipTextLeft"..gtt_pvpLine],"BOTTOMLEFT",0,-2); end
 		gtt_pvpLine = nil;
 	end
+	if (self.fadeOut == 1) then self:SetAlpha(1); end
 	self.fadeOut = nil;
 	bars.offset = nil;
 	for i = 1, #bars do
@@ -991,6 +1007,7 @@ end
 
 -- OnHide Script -- Used to default the background and border color
 local function TipHook_OnHide(self,...)
+	if (self == gtt and u.token) then GTTHook_OnTooltipCleared(self); end
 	self:SetBackdropColor(unpack(cfg.tipColor));				-- Default: For most: (0.1,0.1,0.2), World Objects?: (0,0.2,0.35)
 	self:SetBackdropBorderColor(unpack(cfg.tipBorderColor));	-- Default: (1,1,1,1)
 	if (defaultAnchoredTips[self]) then
@@ -1005,12 +1022,41 @@ local function TipHook_OnTooltipSetItem(self,...)
 		local _, link = self:GetItem();
 		if (link) then
 			local _, _, rarity = GetItemInfo(link);
-			self:SetBackdropBorderColor(GetItemQualityColor(rarity or 0));
+			if (rarity) then
+				local r, g, b = GetItemQualityColor(rarity);
+				self:SetBackdropBorderColor(r,g,b,1);
+			else
+				self:SetBackdropBorderColor(unpack(cfg.tipBorderColor));
+			end
 		end
 	end
 end
 
--- Function to loop through tips to modify and hook
+local modifiedTips = {};
+local function RegisterTip(tip, noHooks)
+	if (type(tip) ~= "table" or type(tip.GetObjectType) ~= "function" or not tip.SetBackdrop or not tip.HookScript or modifiedTips[tip] or (tip.IsForbidden and tip:IsForbidden())) then return end
+	modifiedTips[tip] = true;
+	if (not noHooks) then
+		tip:HookScript("OnHide",TipHook_OnHide);
+		if (tip:HasScript("OnTooltipSetItem")) then
+			tip:HookScript("OnTooltipSetItem",TipHook_OnTooltipSetItem);
+		end
+	end
+	return true;
+end
+
+local function RegisterLoadedTips()
+	local changed;
+	for _, name in ipairs(TT_TipsToModify) do
+		if (RegisterTip(_G[name])) then changed = true; end
+	end
+	return changed;
+end
+
+function tt:ADDON_LOADED()
+	if (RegisterLoadedTips()) then self:ApplySettings(); end
+end
+
 function tt:HookTips()
 	-- Need to be called as late as possible during load, as we want to try and be the last addon to hook "OnTooltipSetUnit" so we always have a "completed" tip to work on
 	gtt:HookScript("OnShow",GTTHook_OnShow);
@@ -1018,20 +1064,13 @@ function tt:HookTips()
 	gtt:HookScript("OnTooltipSetUnit",GTTHook_OnTooltipSetUnit);
 	gtt:HookScript("OnTooltipCleared",GTTHook_OnTooltipCleared);
 	-- HOOK: OnHide & OnTooltipSetItem Scripts
-	for index, tip in ipairs(TT_TipsToModify) do
-		tip = (_G[tip] or false);	-- don't want to nil out an entry
-		TT_TipsToModify[index] = tip;
-		if (type(tip) == "table") and (type(tip.GetObjectType) == "function") then
-			tip:HookScript("OnHide",TipHook_OnHide);
-			if (tip:HasScript("OnTooltipSetItem")) then
-				tip:HookScript("OnTooltipSetItem",TipHook_OnTooltipSetItem);
-			end
-		end
-	end
+	RegisterLoadedTips();
+	self:RegisterEvent("ADDON_LOADED");
+
 	-- Replace GameTooltip_SetDefaultAnchor (For Re-Anchoring) -- Patch 3.2 made this function secure for some reason
 	hooksecurefunc("GameTooltip_SetDefaultAnchor",function(tooltip,parent)
 		-- Return if no tooltip or parent
-		if (not tooltip or not parent) then
+		if (not tooltip or not parent or (tooltip.IsForbidden and tooltip:IsForbidden())) then
 			return;
 		end
 		-- Position Tip to Normal, Mouse or Parent anchor
@@ -1042,6 +1081,7 @@ function tt:HookTips()
 			return;
 		end
 		tooltip:SetOwner(parent,"ANCHOR_NONE");
+		tooltip:ClearAllPoints();
 		if (gtt_anchorType == "mouse") then
 			tt:AnchorFrameToMouse(tooltip);
 		elseif (gtt_anchorType == "parent") then
@@ -1059,6 +1099,17 @@ end
 --------------------------------------------------------------------------------------------------------
 
 -- Setup Gradient Tip
+local originalFonts = {};
+local function ApplyBarTexture(bar)
+	bar:SetStatusBarTexture(cfg.barTexture);
+	local texture = bar:GetStatusBarTexture();
+	if (texture) then
+		texture:SetHorizTile(false);
+		texture:SetVertTile(false);
+	end
+	bar:SetHeight(cfg.barHeight);
+end
+
 local function SetupGradientTip(tip)
 	local g = tip.tipTacGradient;
 	if (not cfg.gradientTip) then
@@ -1078,6 +1129,16 @@ local function SetupGradientTip(tip)
 end
 
 -- Apply Settings
+local localizedFonts = GetLocale() == "ruRU" and {
+	["fonts\\frizqt__.ttf"] = STANDARD_TEXT_FONT,
+	["fonts\\morpheus.ttf"] = "Fonts\\MORPHEUS_CYR.TTF",
+	["fonts\\skurri.ttf"] = "Fonts\\SKURRI_CYR.TTF",
+};
+
+local function displayFont(path)
+	return localizedFonts and localizedFonts[path:lower()] or path;
+end
+
 function tt:ApplySettings()
 	-- Hide World Tips Instantly
 	if (cfg.hideWorldTips) then
@@ -1094,42 +1155,44 @@ function tt:ApplySettings()
 	tipBackdrop.insets.top = cfg.backdropInsets;
 	tipBackdrop.insets.bottom = cfg.backdropInsets;
 	-- Set Scale, Backdrop, Gradient
-	for _, tip in ipairs(TT_TipsToModify) do
-		if (type(tip) == "table") and (type(tip.GetObjectType) == "function") then
+	for tip in pairs(modifiedTips) do
+		if (not (tip.IsForbidden and tip:IsForbidden())) then
 			SetupGradientTip(tip);
-			tip:SetScale(cfg.gttScale);
+			tip:SetScale(cfg.gttScale * (defaultAnchoredTips[tip] and GameTooltipDefaultContainer and GameTooltipDefaultContainer:GetScale() or 1));
 			tip:SetBackdrop(tipBackdrop);
 			tip:SetBackdropColor(unpack(cfg.tipColor));
 			tip:SetBackdropBorderColor(unpack(cfg.tipBorderColor));
 		end
 	end
 	-- Bar Appearances
-	GameTooltipStatusBar:SetStatusBarTexture(cfg.barTexture);
-	GameTooltipStatusBar:GetStatusBarTexture():SetHorizTile(false);	-- Az: 3.3.3 fix
-	GameTooltipStatusBar:GetStatusBarTexture():SetVertTile(false);	-- Az: 3.3.3 fix
-	GameTooltipStatusBar:SetHeight(cfg.barHeight);
+	ApplyBarTexture(GameTooltipStatusBar);
 	for _, bar in ipairs(bars) do
-		bar:SetStatusBarTexture(cfg.barTexture);
-		bar:GetStatusBarTexture():SetHorizTile(false);	-- Az: 3.3.3 fix
-		bar:GetStatusBarTexture():SetVertTile(false);	-- Az: 3.3.3 fix
-		bar:SetHeight(cfg.barHeight);
-		bar.text:SetFont(cfg.barFontFace,cfg.barFontSize,cfg.barFontFlags);
+		ApplyBarTexture(bar);
+		bar.text:SetFont(displayFont(cfg.barFontFace),cfg.barFontSize,cfg.barFontFlags);
 	end
 	-- If disabled, hide auras, else set their size
 	for _, aura in ipairs(auras) do
 		if (cfg.showBuffs or cfg.showDebuffs) then
 			aura:SetWidth(cfg.auraSize);
 			aura:SetHeight(cfg.auraSize);
-			aura.count:SetFont("Fonts\\FRIZQT__.TTF",(cfg.auraSize / 2),"OUTLINE");
+			aura.count:SetFont(GameFontNormal:GetFont(),(cfg.auraSize / 2),"OUTLINE");
 		else
 			aura:Hide();
 		end
 	end
 	-- GameTooltip Font Templates
 	if (cfg.modifyFonts) then
-		GameTooltipHeaderText:SetFont(cfg.fontFace,cfg.fontSize + 2,cfg.fontFlags);
-		GameTooltipText:SetFont(cfg.fontFace,cfg.fontSize,cfg.fontFlags);
-		GameTooltipTextSmall:SetFont(cfg.fontFace,cfg.fontSize - 2,cfg.fontFlags);
+		for _, font in ipairs({GameTooltipHeaderText,GameTooltipText,GameTooltipTextSmall}) do
+			if (not originalFonts[font]) then originalFonts[font] = {font:GetFont()}; end
+		end
+		GameTooltipHeaderText:SetFont(displayFont(cfg.fontFace),cfg.fontSize + 2,cfg.fontFlags);
+		GameTooltipText:SetFont(displayFont(cfg.fontFace),cfg.fontSize,cfg.fontFlags);
+		GameTooltipTextSmall:SetFont(displayFont(cfg.fontFace),cfg.fontSize - 2,cfg.fontFlags);
+	else
+		for font, values in pairs(originalFonts) do
+			if (values[1]) then font:SetFont(unpack(values)); end
+		end
+		wipe(originalFonts);
 	end
 	-- Raid Icon
 	if (cfg.iconRaid or cfg.iconFaction or cfg.iconCombat) and (not tipIcon) then
@@ -1156,16 +1219,7 @@ function tt:AddModifiedTip(tip,noHooks)
 	if (type(tip) == "string") then
 		tip = _G[tip];
 	end
-	if (type(tip) == "table") and (type(tip.GetObjectType) == "function") then
-		TT_TipsToModify[#TT_TipsToModify + 1] = tip;
-		if (not noHooks) then
-			tip:HookScript("OnHide",TipHook_OnHide);
-			if (tip:HasScript("OnTooltipSetItem")) then
-				tip:HookScript("OnTooltipSetItem",TipHook_OnTooltipSetItem);
-			end
-		end
-		self:ApplySettings();
-	end
+	if (RegisterTip(tip,noHooks)) then self:ApplySettings(); end
 end
 
 -- Anchor any given frame to mouse position
@@ -1184,25 +1238,36 @@ local function ApplyTipTacAppearance(first)
 	end
 	-- Find NPC Title -- Az: 09.08.22: Should work with colorblind mode now
 	if (first) and (not u.isPlayer) then
-		u.title = (isColorBlind and GameTooltipTextLeft3 or GameTooltipTextLeft2):GetText();
-		if (u.title) and (u.title:find(TT_LevelMatch)) then
+		local line = GetTipLine(isColorBlind and UnitIsVisible(u.token) and 3 or 2);
+		u.title = line and line:GetText();
+		if (u.title and (u.title == " " or u.title == PVP_ENABLED or u.title:find(TT_LevelMatch) or u.title:find("%-го уровня"))) then
 			u.title = nil;
 		end
 	end
 	-- Modify the Tip
+	if (first and u.isPlayer) then
+		for i = 2, gtt:NumLines() do
+			local line = gtt:GetLine(i);
+			local text = line and line:GetText();
+			if (text and text:find(TOOLTIP_UNIT_ITEM_LEVEL_LABEL)) then
+				u.waitingForLevel = true;
+				break;
+			end
+		end
+	end
 	ModifyUnitTooltip();
 	if (first) and (cfg.showTargetedBy) then
 		AddTargetedBy();
 	end
 	-- Bars
-	if (first) or (UnitPowerType(u.token) ~= u.powerType) then
+	if (first or UnitPowerType(u.token) ~= u.powerType or u.hasPower ~= ((UnitPowerMax(u.token) or 0) > 0)) then
 		SetupHealthAndPowerBar();
 	end
 	UpdateHealthAndPowerBar();
 	-- Remove PVP Line, which makes the tip look a bit bad
 	for i = 2, gtt:NumLines() do
 		local line = _G["GameTooltipTextLeft"..i];
-		if (line:GetText() == PVP_ENABLED) then
+		if (line and line:GetText() == PVP_ENABLED) then
 			line:SetText(nil);
 			line:Hide();
 			if (i < gtt:NumLines()) then
@@ -1230,7 +1295,7 @@ function tt:ApplyGeneralAppearance(first)
 	elseif (first) and (cfg.classColoredBorder) and (u.isPlayer) then
 		local _, classEng = UnitClass(u.token);
 		local color = CLASS_COLORS[classEng];
-		gtt:SetBackdropBorderColor(color.r,color.g,color.b);
+		if (color) then gtt:SetBackdropBorderColor(color.r,color.g,color.b); end
 	end
 	-- Raid Icon
 	if (cfg.iconRaid or cfg.iconFaction or cfg.iconCombat) then
