@@ -1,5 +1,5 @@
 name: TipTac
 description: README.md
-version: 7
+version: 1
 category: 21
 directories: ["TipTac", "TipTacItemRef", "TipTacOptions", "TipTacTalents"]
