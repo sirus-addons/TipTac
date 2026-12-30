@@ -1,8 +1,9 @@
 ## Interface: 50400
+## X-SIRUS-VERSION: 1
 ## Version: 10.05.01
 ## Title: TipTacOptions
 ## Author: Sirus
-## Notes: |@Version: 7@|Option Dialog for TipTac
+## Notes: Option Dialog for TipTac
 ## Dependencies: TipTac
 ## LoadOnDemand: 1
 Libs\AzDropDown.lua

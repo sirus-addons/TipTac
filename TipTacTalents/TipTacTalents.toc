@@ -1,7 +1,8 @@
 ## Interface: 50400
+## X-SIRUS-VERSION: 1
 ## Version: 10.02.27
 ## Title: TipTacTalents
 ## Author: Sirus
-## Notes: |@Version: 7@|Adds Talent Spec to Player Tooltips
+## Notes: Adds Talent Spec to Player Tooltips
 ## OptionalDeps: TipTac
 core.lua
