@@ -1,6 +1,7 @@
-## Interface: 30300
+## Interface: 50400
+## X-SIRUS-VERSION: 1
 ## Version: 10.02.27
 ## Title: TipTacItemRef
-## Author: Aezay (Earthen Ring EU)
-## Notes: |@Version: 7@|Improved ItemRefTooltip
+## Author: Sirus
+## Notes: Improved ItemRefTooltip
 core.lua

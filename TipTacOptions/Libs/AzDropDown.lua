@@ -100,7 +100,7 @@ end
 local function Menu_UpdateList()
 	FauxScrollFrame_Update(menu.scroll,#menu.list,menuMaxItems,menuItemHeight);
 	local item, entry;
-	local index = menu.scroll.offset;
+	local index = FauxScrollFrame_GetOffset(menu.scroll);
 	-- Loop
 	for i = 1, menuMaxItems do
 		index = (index + 1);
@@ -171,8 +171,11 @@ local function InitMenu(parent,initFunc,selectValueFunc,point,parentPoint)
 	initFunc(parent,menu.list);
 	-- Show "No items" for empty lists & Update List
 	if (#menu.list == 0) then
-		menu.list[1].text = "No items"; menu.list[1].header = 1;
+		menu.list[1].text = GetLocale() == "ruRU" and "Пусто" or "No items"; menu.list[1].header = 1;
 	end
+	FauxScrollFrame_SetOffset(menu.scroll,0);
+	local scrollBar = _G[menu.scroll:GetName().."ScrollBar"];
+	if (scrollBar) then scrollBar:SetValue(0); end
 	Menu_UpdateList();
 	-- Set Width
 	local maxItemWidth = 0;
@@ -205,7 +208,7 @@ local function DropDown_InitSelectedItem(self,selectedValue)
 	if (not menu) then
 		CreateMenu();
 	end
-	self.label:SetText("|cff00ff00Select Value...");
+	self.label:SetText(GetLocale() == "ruRU" and "|cff00ff00Выберите значение" or "|cff00ff00Select Value...");
 	InitMenu(self,self.InitFunc,self.SelectValueFunc);
 	self.SelectedValue = selectedValue;
 	for _, table in ipairs(menu.list) do

@@ -4,7 +4,7 @@ local ignoreConfigUpdate;
 
 -- Options
 local activePage = 1;
-local frames = {};
+local russian = GetLocale() == "ruRU";
 local options = {
 	-- General
 	{
@@ -175,6 +175,15 @@ local options = {
 };
 
 -- TipTacTalents Support
+if (TipTacItemRef) then
+	options[#options + 1] = {
+		[0] = "Links",
+		{ type = "Check", var = "showItemLevelAndId", label = "Show item level and ID" },
+		{ type = "Check", var = "showSpellIdAndRank", label = "Show spell ID and rank" },
+		{ type = "Check", var = "modifyAchievementTips", label = "Show detailed achievement criteria" },
+	};
+end
+
 if (TipTacTalents) then
 	options[#options + 1] = {
 		[0] = "Talents",
@@ -188,10 +197,79 @@ end
 --                                          Initialize Frame                                          --
 --------------------------------------------------------------------------------------------------------
 
+if (russian) then
+	local pages = {
+		General = "Основные", Special = "Обновление", Colors = "Цвета", Reactions = "Отношение",
+		["BG Color"] = "Цвет фона", Backdrop = "Оформление", Font = "Шрифт", Classify = "Тип существа",
+		Fading = "Исчезновение", Bars = "Полосы", ["Bars Look"] = "Вид полос", Auras = "Ауры",
+		Icon = "Значок", Anchors = "Привязка", Mouse = "Курсор", Combat = "Бой", Layouts = "Шаблоны",
+		Links = "Ссылки", Talents = "Таланты",
+	};
+	local labels = {
+		showUnitTip = "Оформлять подсказки персонажей и существ", showStatus = "Показывать статус игрока",
+		showGuildRank = "Показывать звание в гильдии", showTargetedBy = "Кто выбрал целью",
+		nameType = "Вид имени", showRealm = "Игровой мир", showTarget = "Цель", targetYouText = "Цель — вы",
+		gttScale = "Масштаб подсказки", updateFreq = "Интервал обновления, сек.",
+		colSameGuild = "Своя гильдия", colRace = "Раса и тип существа", colLevel = "Уровень нейтральной цели",
+		colorNameByClass = "Имя игрока в цвет класса", classColoredBorder = "Рамка в цвет класса",
+		itemQualityBorder = "Рамка в цвет качества предмета", reactText = "Показывать отношение текстом",
+		reactColoredBackdrop = "Цвет фона по отношению", reactColoredBorder = "Цвет рамки по отношению",
+		tipBackdropBG = "Текстура фона", tipBackdropEdge = "Текстура рамки", backdropEdgeSize = "Толщина рамки",
+		backdropInsets = "Отступы", tipColor = "Цвет фона", tipBorderColor = "Цвет рамки",
+		gradientTip = "Градиент фона", gradientColor = "Цвет градиента", modifyFonts = "Изменить шрифт подсказок",
+		fontFace = "Шрифт", fontFlags = "Начертание", fontSize = "Размер шрифта",
+		classification_normal = "Обычный", classification_elite = "Элитный", classification_worldboss = "Босс",
+		classification_rare = "Редкий", classification_rareelite = "Редкий элитный",
+		overrideFade = "Настроить исчезновение подсказки", preFadeTime = "Задержка, сек.", fadeTime = "Время исчезновения, сек.",
+		hideWorldTips = "Сразу скрывать подсказки объектов", hideDefaultBar = "Скрыть стандартную полосу здоровья",
+		healthBar = "Полоса здоровья", healthBarText = "Текст здоровья", healthBarClassColor = "Здоровье в цвет класса",
+		healthBarColor = "Цвет здоровья", manaBar = "Полоса маны", manaBarText = "Текст маны", manaBarColor = "Цвет маны",
+		powerBar = "Полоса энергии, ярости и других ресурсов", powerBarText = "Текст ресурса", barFontFace = "Шрифт",
+		barFontFlags = "Начертание", barFontSize = "Размер шрифта", barTexture = "Текстура", barHeight = "Высота полос",
+		aurasAtBottom = "Расположить значки под подсказкой", showBuffs = "Показывать усиления",
+		showDebuffs = "Показывать ослабления", selfAurasOnly = "Только свои ауры", auraSize = "Размер значков",
+		auraMaxRows = "Число рядов", showAuraCooldown = "Показывать время действия аур",
+		iconRaid = "Метка рейда", iconFaction = "Значок фракции", iconCombat = "Значок боя",
+		iconAnchor = "Расположение", iconSize = "Размер значка",
+		anchorWorldUnitType = "Цель в мире", anchorWorldUnitPoint = "Точка цели", anchorWorldTipType = "Объект в мире",
+		anchorWorldTipPoint = "Точка объекта", anchorFrameUnitType = "Рамка цели", anchorFrameUnitPoint = "Точка рамки",
+		anchorFrameTipType = "Интерфейс", anchorFrameTipPoint = "Точка привязки", mouseOffsetX = "Смещение по горизонтали",
+		mouseOffsetY = "Смещение по вертикали", hideAllTipsInCombat = "Скрыть подсказки всех целей в бою",
+		hideUFTipsInCombat = "Скрыть подсказки рамок целей в бою", showHiddenTipsOnShift = "Показывать при удержании Shift",
+		showItemLevelAndId = "Уровень и ID предмета", showSpellIdAndRank = "ID и ранг заклинания",
+		modifyAchievementTips = "Подробные критерии достижений", showTalents = "Показывать таланты игроков",
+		talentFormat = "Формат", talentCacheSize = "Число игроков в кэше",
+	};
+	local reactions = {"Занятая цель","Враг","Опасная цель","Нейтральная цель","Союзник или игрок в режиме PvP","Дружественный игрок","Мёртвая цель"};
+	for i, name in ipairs(reactions) do
+		labels["colReactText"..i], labels["colReactBack"..i] = name, name;
+	end
+	local tips = {
+		showUnitTip = "Управляет оформлением имени, уровня, цели и полос ресурсов.",
+		showStatus = "Добавляет пометку, если игрок отошёл, занят или не в сети.",
+		showTargetedBy = "В группе и рейде показывает, кто выбрал эту цель.",
+		classColoredBorder = "Цвет рамки по отношению имеет приоритет.",
+		itemQualityBorder = "Применяется также к подсказкам сравнения предметов.",
+		modifyFonts = "При отключении возвращается исходный шрифт.",
+		overrideFade = "При отключении используется стандартное исчезновение подсказок.",
+		healthBar = "В режиме редактирования интерфейса также должна быть включена полоса здоровья.",
+		selfAurasOnly = "Включает ауры вашего персонажа, питомца и транспорта.",
+		showHiddenTipsOnShift = "Удерживайте Shift при наведении на цель во время боя.",
+		showTalents = "Для другого игрока нужны доступные данные осмотра. Сохранённые данные обновляются при повторном наведении.",
+	};
+	for _, page in ipairs(options) do
+		page[0] = pages[page[0]] or page[0];
+		for _, option in ipairs(page) do
+			option.label = labels[option.var] or "Шаблон";
+			option.tip = tips[option.var];
+		end
+	end
+end
+
 local f = CreateFrame("Frame",modName.."Options",UIParent);
 
-f:SetWidth(424);
-f:SetHeight(360);
+f:SetWidth(russian and 458 or 424);
+f:SetHeight(math.max(360,#options * 18 + 40));
 f:SetBackdrop({ bgFile = "Interface\\ChatFrame\\ChatFrameBackground", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", tile = 1, tileSize = 16, edgeSize = 16, insets = { left = 3, right = 3, top = 3, bottom = 3 } });
 f:SetBackdropColor(0.1,0.22,0.35,1);
 f:SetBackdropBorderColor(0.1,0.1,0.1,1);
@@ -209,7 +287,7 @@ f.outline:SetBackdropColor(0.1,0.1,0.2,1);
 f.outline:SetBackdropBorderColor(0.8,0.8,0.9,0.4);
 f.outline:SetPoint("TOPLEFT",12,-12);
 f.outline:SetPoint("BOTTOMLEFT",12,12);
-f.outline:SetWidth(84);
+f.outline:SetWidth(russian and 118 or 84);
 
 f:SetScript("OnMouseDown",function() f:StartMoving() end);
 f:SetScript("OnMouseUp",function() f:StopMovingOrSizing(); cfg.optionsLeft = f:GetLeft(); cfg.optionsBottom = f:GetBottom(); end);
@@ -223,7 +301,7 @@ end
 f.header = f:CreateFontString(nil,"ARTWORK","GameFontHighlight");
 f.header:SetFont(GameFontNormal:GetFont(),22,"THICKOUTLINE");
 f.header:SetPoint("TOPLEFT",f.outline,"TOPRIGHT",10,-4);
-f.header:SetText(modName.." Options");
+f.header:SetText(russian and "Настройки TipTac" or modName.." Options");
 
 f.vers = f:CreateFontString(nil,"ARTWORK","GameFontNormal");
 f.vers:SetPoint("TOPRIGHT",-20,-20);
@@ -245,14 +323,14 @@ f.btnAnchor:SetWidth(75);
 f.btnAnchor:SetHeight(24);
 f.btnAnchor:SetPoint("BOTTOMLEFT",f.outline,"BOTTOMRIGHT",10,3);
 f.btnAnchor:SetScript("OnClick",function() if (TipTac:IsVisible()) then TipTac:Hide(); else TipTac:Show(); end end);
-f.btnAnchor:SetText("Anchor");
+f.btnAnchor:SetText(russian and "Позиция" or "Anchor");
 
 f.btnReset = CreateFrame("Button",nil,f,"UIPanelButtonTemplate");
 f.btnReset:SetWidth(75);
 f.btnReset:SetHeight(24);
 f.btnReset:SetPoint("LEFT",f.btnAnchor,"RIGHT",38,0);
 f.btnReset:SetScript("OnClick",Reset_OnClick);
-f.btnReset:SetText("Defaults");
+f.btnReset:SetText(russian and "Сбросить" or "Defaults");
 
 if (GameTooltipDefaultContainer) then
 	f.btnAnchor:Hide();
@@ -264,7 +342,7 @@ f.btnClose:SetWidth(75);
 f.btnClose:SetHeight(24);
 f.btnClose:SetPoint("BOTTOMRIGHT",-15,15);
 f.btnClose:SetScript("OnClick",function() f:Hide(); end);
-f.btnClose:SetText("Close");
+f.btnClose:SetText(russian and "Закрыть" or "Close");
 
 UISpecialFrames[#UISpecialFrames + 1] = f:GetName();
 
@@ -342,8 +420,9 @@ function f:BuildCategoryPage()
 		if (option.type == "Slider") then
 			frame.slider:SetMinMaxValues(option.min,option.max);
 			frame.slider:SetValueStep(option.step);
+			if (frame.slider.SetObeyStepOnDrag) then frame.slider:SetObeyStepOnDrag(true); end
 			frame.slider:SetValue(cfg[option.var]);
-			frame.edit:SetNumber(cfg[option.var]);
+			frame.edit:SetText(cfg[option.var]);
 			frame.low:SetText(option.min);
 			frame.high:SetText(option.max);
 		-- check
@@ -365,7 +444,7 @@ function f:BuildCategoryPage()
 			frame:InitSelectedItem(cfg[option.var]);
 		-- text
 		elseif (option.type == "Text") then
-			frame:SetText(cfg[option.var]:gsub("|","||"));
+			frame:SetText((cfg[option.var]:gsub("|","||")));
 		end
 		-- Anchor the Frame
 		if (GameTooltipDefaultContainer) and (option.var) and (option.var:match("^anchor.+Point$")) and (cfg[option.var:gsub("Point$","Type")] == "normal") then

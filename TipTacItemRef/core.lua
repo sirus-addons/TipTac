@@ -1,12 +1,17 @@
 -- Options
-local showItemLevelAndId = false;
-local showSpellIdAndRank = true;
+local itemRef = CreateFrame("Frame","TipTacItemRef");
+local pendingLink, pendingID;
+local TXT_ITEM_LEVEL, TXT_ITEM_ID = "Item Level", "Item ID";
 
 local TXT_SPELL_ID, TXT_CRITERIA, TXT_OF = "Spell ID", "Achievement Criteria", "of";
 if (GetLocale() == "ruRU") then
+	TXT_ITEM_LEVEL, TXT_ITEM_ID = "Уровень предмета", "ID предмета";
 	TXT_SPELL_ID, TXT_CRITERIA, TXT_OF = "ID заклинания", "Критерии достижения", "из";
 end
-local TXT_EARNED = (ACHIEVEMENT_TOOLTIP_COMPLETE:match("^(.-)%s*[|%%]") or ACHIEVEMENT_TOOLTIP_COMPLETE);
+local function Enabled(key, default)
+	if (type(TipTac_Config) == "table" and TipTac_Config[key] ~= nil) then return TipTac_Config[key] end
+	return default;
+end
 
 -- Tables
 local TipTypeFuncs = {};
@@ -36,24 +41,54 @@ tipCount:SetJustifyH("RIGHT");
 --------------------------------------------------------------------------------------------------------
 
 -- item
-function TipTypeFuncs.item(tip,refString,id)
-	local itemLevel, _, _, _, itemStackCount, _, itemTexture = select(4,GetItemInfo(id));
-	tipCount:SetText(itemStackCount and itemStackCount > 1 and (itemStackCount == 0x7FFFFFFF and "#" or itemStackCount) or "");
-	tipIcon:SetTexture(itemTexture);
-	tipIcon:Show();
-	if (showItemLevelAndId) then
-		tip:AddLine("Item Level: "..itemLevel..", Item ID: "..id,0.2,0.6,1);
+local function ClearIcon()
+	pendingLink, pendingID = nil, nil;
+	itemRef:UnregisterEvent("GET_ITEM_INFO_RECEIVED");
+	tipIcon:Hide();
+	tipCount:SetText("");
+end
+
+function TipTypeFuncs.item(tip,refString,id,received)
+	local name, _, _, level, _, _, _, count, _, texture = GetItemInfo(refString);
+	if (not name) then
+		if (not received) then
+			pendingLink, pendingID = refString, id;
+			itemRef:RegisterEvent("GET_ITEM_INFO_RECEIVED");
+		end
+		return;
+	end
+	tipCount:SetText(count and count > 1 and (count == 0x7FFFFFFF and "#" or count) or "");
+	if (texture) then
+		tipIcon:SetTexture(texture);
+		tipIcon:Show();
+	end
+	if (level and Enabled("showItemLevelAndId",false)) then
+		tip:AddLine(TXT_ITEM_LEVEL..": "..level..", "..TXT_ITEM_ID..": "..id,0.2,0.6,1);
 		tip:Show();
 	end
 end
 
+itemRef:SetScript("OnEvent",function(self,event,id,success)
+	if (id ~= pendingID or not pendingLink) then return end
+	local link = pendingLink;
+	ClearIcon();
+	local tip = ItemRefTooltip;
+	if (success == false or not tip:IsShown() or tip:NumLines() == 0) then return end
+	local _, active = tip:GetItem();
+	if (not active or tonumber(active:match("item:(%d+)")) == id) then
+		TipTypeFuncs.item(tip,link,id,true);
+	end
+end);
+ItemRefTooltip:HookScript("OnHide",ClearIcon);
+ItemRefTooltip:HookScript("OnTooltipCleared",ClearIcon);
+
 -- spell
 function TipTypeFuncs.spell(tip,refString,id)
 	local name, rank, icon = GetSpellInfo(id);
-	tipCount:SetText("");
+	if (not name or not icon) then return end
 	tipIcon:SetTexture(icon);
 	tipIcon:Show();
-	if (showSpellIdAndRank) then
+	if (Enabled("showSpellIdAndRank",true)) then
 		tip:AddLine(TXT_SPELL_ID..": "..id..(rank and rank ~= "" and ", "..rank or ""),0.2,0.6,1);
 		tip:Show();
 	end
@@ -61,25 +96,41 @@ end
 
 -- achievement
 function TipTypeFuncs.achievement(tip,refString,id)
-	local guid = refString:match("achievement:[^:]+:([^:]+)");
-	local isPlayer = (UnitGUID("player"):sub(3) == guid);
-	-- Get category
-	local catId = GetAchievementCategory(id);
-	local category, catParent = GetCategoryInfo(catId);
-	local catName;
-	while (catParent > 0) do
-		catName, catParent = GetCategoryInfo(catParent);
-		category = catName.." - "..category;
+	local guid, completed = refString:match("^achievement:%d+:([^:]+):(%d)");
+	local _, title, points, _, _, _, _, description, _, icon, reward = GetAchievementInfo(id);
+	if (not title) then return end
+	local function ShowIcon()
+		if (tip == ItemRefTooltip and icon) then
+			tipCount:SetText(points or "");
+			tipIcon:SetTexture(icon);
+			tipIcon:Show();
+		end
 	end
-	-- Get Criteria
+	local catId = GetAchievementCategory(id);
+	if (not guid or not catId or not Enabled("modifyAchievementTips",true) or tip:NumLines() < 3) then
+		ShowIcon();
+		return;
+	end
+	local player = UnitGUID("player");
+	local isPlayer = player and player:gsub("^0[xX]",""):lower() == guid:gsub("^0[xX]",""):lower();
+	local category, catParent = GetCategoryInfo(catId);
+	if (not category) then ShowIcon(); return end
+	local seen = {[catId] = true};
+	while (catParent and catParent > 0 and not seen[catParent]) do
+		seen[catParent] = true;
+		local name, parent = GetCategoryInfo(catParent);
+		if (not name) then break end
+		category = name.." - "..category;
+		catParent = parent;
+	end
+
 	wipe(criteriaList);
 	local criteriaComplete = 0;
 	local left, right, leftText, rightText;
 	for i = 6, tip:NumLines() do
-		left = _G[tip:GetName().."TextLeft"..i];
-		right = _G[tip:GetName().."TextRight"..i];
-		leftText = left:GetText();
-		rightText = right:GetText();
+		left, right = tip:GetLine(i);
+		leftText = left and left:GetText();
+		rightText = right and right:IsShown() and right:GetText();
 		if (leftText and leftText ~= " ") then
 			criteriaList[#criteriaList + 1] = { label = leftText, done = left:GetTextColor() < 0.5 };
 			if (criteriaList[#criteriaList].done) then
@@ -94,24 +145,24 @@ function TipTypeFuncs.achievement(tip,refString,id)
 		end
 	end
 	-- Cache Info
-	local complete = (_G[tip:GetName().."TextLeft3"]:GetText() or "");
-	local title, points, _, _, _, _, description, _, icon, reward = select(2,GetAchievementInfo(id));
-	-- Icon
-	if (tip == ItemRefTooltip) then
-		tipCount:SetText(points);
-		tipIcon:SetTexture(icon);
-		tipIcon:Show();
-	end
-	-- Rebuild Tip
+	local line = tip:GetLine(3);
+	local complete = line and line:GetText();
+	local count = GetAchievementNumCriteria(id) or 0;
+	if (not complete or #criteriaList > count) then ShowIcon(); return end
+
 	tip:ClearLines();
 	local stat = isPlayer and GetStatistic(id);
-	tip:AddDoubleLine(title,(stat ~= "0" and stat ~= "--" and stat),nil,nil,nil,1,1,1);
+	if (stat and stat ~= "0" and stat ~= "--") then
+		tip:AddDoubleLine(title,stat,nil,nil,nil,1,1,1);
+	else
+		tip:AddLine(title);
+	end
 	tip:AddLine("<"..category..">");
-	if (reward) then
+	if (reward and reward ~= "") then
 		tip:AddLine(reward,0.2,0.6,1);
 	end
-	tip:AddLine(description,1,1,1,1);
-	tip:AddLine(BoolCol(complete:find(TXT_EARNED,1,true))..complete);
+	if (description and description ~= "") then tip:AddLine(description,1,1,1,1); end
+	tip:AddLine(BoolCol(completed == "1")..complete);
 	if (#criteriaList > 0) then
 		tip:AddLine(" ");
 		tip:AddLine(TXT_CRITERIA.." |cffffffff"..criteriaComplete.."|r "..TXT_OF.." |cffffffff"..#criteriaList);
@@ -124,11 +175,17 @@ function TipTypeFuncs.achievement(tip,refString,id)
 			end
 			if (not isPlayer) then
 				myDone1 = select(3,GetAchievementCriteriaInfo(id,i));
-				myDone2 = select(3,GetAchievementCriteriaInfo(id,i + 1));
+				if (criteriaList[i + 1]) then myDone2 = select(3,GetAchievementCriteriaInfo(id,i + 1)); end
 			end
-			tip:AddDoubleLine((isPlayer and "" or BoolCol(myDone1).."*|r")..criteriaList[i].label,criteriaList[i + 1] and criteriaList[i + 1].label..(isPlayer and "" or BoolCol(myDone2).."*"),r1,g1,b1,r2,g2,b2);
+			local text = (isPlayer and "" or BoolCol(myDone1).."*|r")..criteriaList[i].label;
+			if (criteriaList[i + 1]) then
+				tip:AddDoubleLine(text,criteriaList[i + 1].label..(isPlayer and "" or BoolCol(myDone2).."*|r"),r1,g1,b1,r2,g2,b2);
+			else
+				tip:AddLine(text,r1,g1,b1);
+			end
 		end
 	end
+	ShowIcon();
 	tip:Show();
 end
 
@@ -138,20 +195,14 @@ end
 
 -- HOOK: ItemRefTooltip + GameTooltip: SetHyperlink
 local function SetHyperlink_Hook(self,refString)
-	local type, id = refString:match("|?H?(%a+):([^:]+)");
-	-- Check ID
-	if (not id) or (type ~= "achievement" and self ~= ItemRefTooltip) then
-		if (self == ItemRefTooltip) then
-			tipIcon:Hide();
-			tipCount:SetText("");
-		end
-	-- Call Tip Type Func
-	elseif (TipTypeFuncs[type]) and (self:NumLines() > 0) then
-		TipTypeFuncs[type](self,refString,id);
-	-- Other types not supported, hide icon
-	elseif (self == ItemRefTooltip) then
-		tipIcon:Hide();
-		tipCount:SetText("");
+	if (self == ItemRefTooltip) then ClearIcon(); end
+	if (type(refString) ~= "string" or (self.IsForbidden and self:IsForbidden())) then return end
+	local link = refString:match("|H([^|]+)|h") or refString;
+	local kind, id = link:match("^([%a_]+):(%d+)");
+	if (kind == "enchant") then kind = "spell"; end
+	if (not id or not TipTypeFuncs[kind] or (kind ~= "achievement" and self ~= ItemRefTooltip)) then return end
+	if (self:NumLines() > 0 or kind == "item") then
+		TipTypeFuncs[kind](self,link,tonumber(id));
 	end
 end
 
